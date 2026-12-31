@@ -1,0 +1,76 @@
+# Só servidores falsos: nenhuma caixa real e nenhum segredo.
+name: CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: npm audit --omit=dev
+
+  # Segue o README num clone limpo: chaves novas, Node, Compose e o proxy HTTPS de exemplo.
+  instalacao:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Clone limpo e chaves descartáveis
+        run: |
+          git clone "file://$GITHUB_WORKSPACE" "$RUNNER_TEMP/limpo"
+          cd "$RUNNER_TEMP/limpo"
+          cp .env.example .env
+          chmod 600 .env
+          for name in MCP_TOKEN ADMIN_TOKEN MASTER_KEY; do sed -i "s/^$name=.*/$name=$(openssl rand -hex 32)/" .env; done
+      - name: Caminho Node do README
+        run: |
+          cd "$RUNNER_TEMP/limpo"
+          npm ci --ignore-scripts
+          npm run build
+          # setsid: o npm e o Node ficam num grupo próprio, encerrado por inteiro depois.
+          setsid npm start > node.log 2>&1 &
+          app=$!
+          for i in $(seq 30); do curl -fsS http://127.0.0.1:8765/healthz && break; sleep 1; done
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8765/mcp)" = 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8766/)" = 200
+          kill -TERM -- "-$app"
+          for i in $(seq 30); do curl -s http://127.0.0.1:8765/healthz >/dev/null || break; sleep 1; done
+          ! curl -s http://127.0.0.1:8765/healthz
+          rm -rf node_modules dist data
+      - name: Caminho Docker do README
+        run: |
+          cd "$RUNNER_TEMP/limpo"
+          echo "PUBLIC_URL=https://email.exemplo.com" >> .env
+          docker compose up -d --build --wait
+          curl -fsS http://127.0.0.1:8765/healthz
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8765/mcp)" = 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8766/)" = 200
+      - name: Proxy de exemplo
+        run: |
+          cd "$RUNNER_TEMP/limpo"
+          { printf '{\n\tlocal_certs\n}\n'; cat docs/Caddyfile.exemplo; } > /tmp/Caddyfile
+          docker run -d --name proxy --network host -v /tmp/Caddyfile:/etc/caddy/Caddyfile:ro caddy:2
+          code() { curl -sk --resolve email.exemplo.com:443:127.0.0.1 -o /dev/null -w '%{http_code}' "$@"; }
+          for i in $(seq 30); do test "$(code https://email.exemplo.com/healthz)" = 200 && break; sleep 1; done
+          test "$(code https://email.exemplo.com/healthz)" = 200
+          test "$(code -X POST https://email.exemplo.com/mcp)" = 401
+          test "$(code https://email.exemplo.com/)" = 404
+          . ./.env
+          test "$(code https://email.exemplo.com/mcp -H "Authorization: Bearer $MCP_TOKEN" -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}')" = 200
+      - if: failure()
+        run: cd "$RUNNER_TEMP/limpo"; cat node.log; docker compose logs; docker logs proxy || true

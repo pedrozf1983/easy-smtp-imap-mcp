@@ -1,0 +1,36 @@
+services:
+  conector:
+    build: .
+    environment:
+      MCP_TOKEN: ${MCP_TOKEN:?defina MCP_TOKEN no arquivo .env}
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      # Dentro do contêiner é preciso escutar em 0.0.0.0; quem limita o acesso
+      # é a linha "ports" abaixo, presa ao 127.0.0.1 do computador.
+      MCP_HOST: 0.0.0.0
+      MCP_PUBLISHED_ON_LOOPBACK: "true"
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?defina ADMIN_TOKEN no arquivo .env}
+      MASTER_KEY: ${MASTER_KEY:?defina MASTER_KEY no arquivo .env}
+      DASHBOARD_HOST: 0.0.0.0
+      DATA_DIR: /app/data
+      # Fuso usado nos horários do painel.
+      TZ: ${TZ:-America/Sao_Paulo}
+    # ATENÇÃO: se você mudar "ports" (tirar o 127.0.0.1), o serviço fica exposto
+    # em HTTP puro na rede. Não copie MCP_PUBLISHED_ON_LOOPBACK para outro lugar.
+    ports:
+      - "127.0.0.1:${MCP_PORT:-8765}:8765"
+      # Painel: nunca coloque este atrás de proxy público.
+      - "127.0.0.1:${DASHBOARD_PORT:-8766}:8766"
+    volumes:
+      - dados:/app/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8765/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+volumes:
+  dados:

@@ -1,0 +1,11 @@
+# Proxy HTTPS com Caddy. Troque email.exemplo.com pelo seu domínio.
+# Só o MCP sai para a internet. O painel (8766) NUNCA entra aqui.
+email.exemplo.com {
+	@conector path /mcp /healthz
+	handle @conector {
+		reverse_proxy 127.0.0.1:8765
+	}
+	handle {
+		respond 404
+	}
+}
